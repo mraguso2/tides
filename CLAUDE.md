@@ -76,7 +76,7 @@ src/
 │       └── AdCard.module.css
 ├── hooks/               # custom React hooks
 ├── lib/
-│   ├── noaa.ts          # NOAA API fetch + XML parser + TypeScript types
+│   ├── noaa.ts          # NOAA API fetch + JSON parser + TypeScript types
 │   ├── tides.ts         # tide data utilities (merge years, find current state, etc.)
 │   └── queryKeys.ts     # TanStack Query key factory
 ├── styles/
@@ -98,14 +98,18 @@ design/
 
 ## Data — NOAA Tide API
 
-**Endpoint (2026):**
-`https://tidesandcurrents.noaa.gov/cgi-bin/predictiondownload.cgi?&stnid=8515786&threshold=&thresholdDirection=greaterThan&bdate=2026&timezone=LST/LDT&datum=MSL&clock=24hour&type=xml&annual=true`
+**Endpoint — CO-OPS `datagetter`:**
+`https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?product=predictions&application=harbortides.app&station=8515786&begin_date=20270101&end_date=20271231&datum=MSL&time_zone=lst_ldt&units=english&interval=hilo&format=json`
 
-Swap `bdate=2026` → `bdate=2027` for the second year fetch.
+Built by `buildTideUrl(year)` in `src/lib/noaa.ts` — swap the `begin_date`/`end_date` year for a different year's fetch. `interval=hilo` is required: the default returns the 6-minute series (~87k rows/year) instead of just the extremes. Sends `access-control-allow-origin: *`, so the client-side fetch works without a proxy.
 
-**Response:** XML with a full year of high/low tide predictions for Eatons Neck, NY (station 8515786).
+> **Do not use `tidesandcurrents.noaa.gov/cgi-bin/predictiondownload.cgi`.** NOAA retired that CGI endpoint — it 404s for every year, and because its 404 page carries no CORS header the browser reports it as an opaque CORS failure rather than a 404. It was the original data source and silently broke the app for any year not already in localStorage.
 
-**Each entry contains:** `date`, `day`, `time`, `pred_in_ft`, `pred_in_cm`, `highlow` (`H` or `L`)
+**Response:** JSON, `{ "predictions": [{ "t": "2027-01-01 06:09", "v": "3.757", "type": "H" }, …] }` — ~1,410 high/low entries for a full year at Eatons Neck (station 8515786). `t` is a station-local timestamp, `v` is feet **as a string**, `type` is `H` or `L`.
+
+Rejected requests return `{ "error": { "message": … } }`, usually with a 4xx but historically sometimes with a 200 — `parseTidePredictions` checks for the error body regardless of status.
+
+**`TideEntry`** is `date` (`"2027/01/01"`), `time` (`"06:09"`), `heightFt`, `type`. The `day` and `heightCm` fields the old XML carried are gone — `datagetter` doesn't return them and nothing consumed them. Entries persisted under the old shape still deserialize fine (the extra keys are ignored), so the migration needed no cache buster.
 
 **Fetching strategy:**
 - On init, fetch the current year only
@@ -114,6 +118,7 @@ Swap `bdate=2026` → `bdate=2027` for the second year fetch.
 - `gcTime` must stay `Infinity` — 4 weeks in ms overflows the 32-bit `setTimeout` limit (~24.8 days), which makes GC fire immediately and delete restored queries; the persister's `maxAge` handles stored-data expiry
 - Tide data is client-only: no SSR loader prefetch (a loader fetch would hit NOAA on every server request). A warm cache must serve reloads with zero NOAA requests; only an empty or >4-week-old cache triggers a fetch
 - NOAA fetches must be non-fatal: the UI falls back to localStorage-persisted data (or a notice) when NOAA is down
+- Surface *both* query errors. `useTideData` returns `isError` (current year) and `isSelectionError` (lazily-fetched year) separately — a failed future year must not blank the whole page, but it must not be silent either: dropping it renders the same "No predictions available for this date" as a genuinely dataless date, which is how the retired-endpoint outage stayed invisible
 - Merge both datasets transparently — components never need to know which year they're reading from
 
 **Service Worker registration must be client-side only** — TanStack Start is SSR-capable and browser APIs cannot run server-side.
@@ -240,6 +245,7 @@ export const tideKeys = {
 - Testing Library query priority: `getByRole` → `getByLabelText` → `getByText` → `getByTestId`. Avoid `getByTestId` unless nothing else works.
 - Test behavior from the user's perspective, not implementation details.
 - Mock at the network layer (MSW) rather than at the module level where possible.
+- **Live NOAA smoke test:** `NOAA_LIVE=1 pnpm test` additionally runs the one test in `noaa.test.ts` that really hits `datagetter` (`it.runIf`, skipped by default so the suite stays offline and deterministic). Run it after touching `src/lib/noaa.ts`, and periodically — fixture-based parse tests cannot detect NOAA retiring or moving an endpoint, which is exactly how the `predictiondownload.cgi` outage went unnoticed.
 
 ---
 
