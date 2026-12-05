@@ -21,9 +21,10 @@ export const Route = createFileRoute("/")({
 function Home() {
 	const today = stationNow();
 	const [selectedDate, setSelectedDate] = useState(today);
-	const { entries, isError, isSelectionLoading } = useTideData({
-		selectedYear: selectedDate.getFullYear(),
-	});
+	const { entries, isError, isSelectionError, isSelectionLoading } =
+		useTideData({
+			selectedYear: selectedDate.getFullYear(),
+		});
 
 	return (
 		<div className={styles.page}>
@@ -65,6 +66,7 @@ function Home() {
 								today={today}
 								selectedDate={selectedDate}
 								isSelectionLoading={isSelectionLoading}
+								isSelectionError={isSelectionError}
 								onSelectDate={setSelectedDate}
 							/>
 						</section>

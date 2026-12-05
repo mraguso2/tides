@@ -2,7 +2,7 @@
 
 Living document. Update as work progresses. Referenced from `CLAUDE.md`.
 
-Last updated: 2026-08-02
+Last updated: 2026-12-04
 
 ---
 
@@ -23,7 +23,7 @@ Confidence legend:
 | Work | How it was done | Confidence |
 |---|---|---|
 | Tailwind fully removed | `pnpm remove` of 3 packages; purged vite plugin, CSS import, utility classes, README section, `.cta.json` flag. Verified via repo-wide grep + clean build (CSS output dropped to 0.07 kB) | High |
-| NOAA data layer (`src/lib/noaa.ts`) | String/regex XML parser (no DOMParser — runs in Workers, SSR, browser). Typed `TideEntry`, descriptive parse errors. Verified against the real 285 kB 2026 response: 1,410 entries, spot-checked against live clock | High |
+| NOAA data layer (`src/lib/noaa.ts`) | JSON parser over CO-OPS `datagetter` (`interval=hilo`), narrowing from `unknown` with no casts. Typed `TideEntry`, descriptive parse errors. **Migrated 2026-12-04** off the retired `predictiondownload.cgi` XML endpoint — see [endpoint migration](#noaa-endpoint-migration-2026-12-04) | High (live NOAA fetch + browser-verified 2026 and 2027) |
 | Tide utilities (`src/lib/tides.ts`) | `mergeTideYears` (dedupe + sort), `entriesForDate`, `findTideState` (direction, minutes-to-next, half-cosine height estimate), `stationNow()`. Unit tested | High |
 | Query layer | `tideKeys` factory; QueryClient with 4-week staleTime (`gcTime: Infinity` — see setTimeout-overflow decision); localStorage persistence via `PersistQueryClientProvider` in `router.Wrap`. `useTideData` hook: current year + selected year via lazy `enabled` query, merged transparently, hydration-gated | High (cold/warm/stale/lazy-year flows browser-verified against live NOAA 2026-07-25) |
 | Vitest setup | Cloudflare Vite plugin breaks Vitest, so tests run via a separate `vitest.config.ts`. 15 tests green | High |
@@ -61,13 +61,18 @@ In rough priority order — nothing scheduled, nothing committed:
 
 ## Decisions made and why
 
-- **String/regex XML parsing over DOMParser or an XML package** — DOMParser
-  doesn't exist in Workers/SSR; a package needs approval and adds weight. The
-  NOAA XML is flat and regular, so a small typed parser is safe. Throws loudly
-  on malformed input.
-- **Browser fetches NOAA directly; no server proxy** — endpoint sends
-  `access-control-allow-origin: *` (verified via curl). Keeps the Worker out
-  of the data path and helps the offline story.
+- **Hand-rolled JSON narrowing over a schema package (Zod/Valibot)** — the
+  `datagetter` payload is three fields per row; narrowing from `unknown` via a
+  small `isRecord` guard needs no approval, no bundle weight, and throws loudly
+  with field-level messages. Revisit if the response shape grows.
+  (Superseded the original string/regex XML parser, which existed because
+  DOMParser isn't available in Workers/SSR.)
+- **Browser fetches NOAA directly; no server proxy** — `datagetter` sends
+  `access-control-allow-origin: *` (verified via curl 2026-12-04). Keeps the
+  Worker out of the data path and helps the offline story. Note this is also
+  what made the dead endpoint hard to read: a NOAA error page without CORS
+  headers surfaces in the browser as an opaque CORS failure, not its real
+  status code.
 - **`@tanstack/react-query-persist-client` + `@tanstack/query-sync-storage-persister`**
   — the originally specified `@tanstack/localstorage-persister` doesn't exist;
   these are the real official packages (approved 2026-07-11).
@@ -143,11 +148,59 @@ In rough priority order — nothing scheduled, nothing committed:
 
 ---
 
+## NOAA endpoint migration (2026-12-04)
+
+**Symptom reported:** selecting a 2027 date in the calendar never loaded
+tides; 2026 worked fine.
+
+**Root cause:** NOAA retired `tidesandcurrents.noaa.gov/cgi-bin/predictiondownload.cgi`.
+It 404s for *every* year — including 2026, and including the bare path with no
+query string. So all NOAA fetching was broken, not just 2027. 2026 kept
+rendering purely from the localStorage-persisted cache written while the
+endpoint was alive; the 4-week `staleTime` meant the current-year query never
+refetched, so nothing revealed the outage. 2027 was simply the only year that
+required a live request.
+
+Two things hid it further:
+- The 404 page carries no CORS header, so the browser reported
+  `net::ERR_FAILED` / "blocked by CORS policy" rather than a 404.
+- `useTideData` returned only `currentQuery.isError`, dropping the
+  selected-year error. The calendar fell through to "No predictions available
+  for this date" — indistinguishable from a date that genuinely has no data.
+
+**Why tests missed it:** `noaa.test.ts` asserted URL substrings and parsed
+fixture XML. Nothing hit the network, so a dead endpoint passed green.
+
+**Fix:** migrated to CO-OPS `datagetter` (JSON, `interval=hilo`, full year in
+one request, CORS `*`). `parseTideXml` → `parseTidePredictions`; `TideEntry`
+dropped the unused `day`/`heightCm` fields. Added `isSelectionError` through
+`useTideData` → `index.tsx` → `TideCalendar` so a failed lazy year now says so
+in the selection panel instead of impersonating an empty date. Added an
+`it.runIf(process.env.NOAA_LIVE === "1")` live smoke test — the only kind that
+can catch this class of failure.
+
+**Verified:** live NOAA fetch via `NOAA_LIVE=1 pnpm test`; in-browser with a
+cold cache (2026 and 2027 both load on one 200 each) and with an old-shape
+cached entry (still deserializes, zero refetches — no cache buster needed).
+Jan 15 2027 values spot-checked against the raw API response, including
+24h→12h conversion.
+
+**Averted:** on 2027-01-01 `currentYear` would have become 2027 with nothing
+cached for any user, taking the whole app down rather than just the calendar.
+
+---
+
 ## Known issues / caveats
 
 - **Dehydrated SSR payload includes the full year** (~1,400 entries, ~15–20
   kB gzipped). Acceptable for now; could trim to a window around today if
   page-weight becomes a concern.
+- **A NOAA endpoint change is invisible until someone browses a new year.**
+  The 4-week `staleTime` that makes the app fast and offline-friendly also
+  means a broken fetch can go unnoticed for weeks (see
+  [endpoint migration](#noaa-endpoint-migration-2026-12-04)). `NOAA_LIVE=1 pnpm test`
+  is the manual canary; a scheduled check against `datagetter` would be the
+  real fix if this matters more later.
 - **`package.json` warning** — pnpm 11 ignores `pnpm.onlyBuiltDependencies`
   (wants it in `pnpm-workspace.yaml`). Harmless noise on every command;
   needs approval to touch `package.json`.

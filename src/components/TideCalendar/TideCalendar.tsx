@@ -12,6 +12,8 @@ type TideCalendarProps = {
 	onSelectDate: (date: Date) => void;
 	/** True while a lazily-fetched future year is still loading */
 	isSelectionLoading: boolean;
+	/** True when the lazily-fetched future year failed to load */
+	isSelectionError: boolean;
 };
 
 /** Predictions are browsable a rolling 18 months ahead of the current month */
@@ -25,6 +27,7 @@ export function TideCalendar({
 	selectedDate,
 	onSelectDate,
 	isSelectionLoading,
+	isSelectionError,
 }: TideCalendarProps) {
 	const [monthIndex, setMonthIndex] = useState(
 		() => selectedDate.getFullYear() * 12 + selectedDate.getMonth(),
@@ -124,6 +127,11 @@ export function TideCalendar({
 				</p>
 				{isSelectionLoading ? (
 					<p className={styles.selectionNote}>Loading tide predictions…</p>
+				) : isSelectionError ? (
+					<p className={styles.selectionNote}>
+						Couldn't load {selectedDate.getFullYear()} predictions. NOAA's
+						service isn't responding — try this date again shortly.
+					</p>
 				) : selectedTides.length === 0 ? (
 					<p className={styles.selectionNote}>
 						No predictions available for this date.

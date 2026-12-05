@@ -10,29 +10,20 @@ import {
 function entry(overrides: Partial<TideEntry>): TideEntry {
 	return {
 		date: "2026/01/01",
-		day: "Thu",
 		time: "02:45",
 		heightFt: -3.84,
-		heightCm: -117,
 		type: "L",
 		...overrides,
 	};
 }
 
 const JAN_1_LOW = entry({});
-const JAN_1_HIGH = entry({
-	time: "08:53",
-	heightFt: 4.4,
-	heightCm: 134,
-	type: "H",
-});
-const JAN_2_LOW = entry({ date: "2026/01/02", day: "Fri", time: "03:30" });
+const JAN_1_HIGH = entry({ time: "08:53", heightFt: 4.4, type: "H" });
+const JAN_2_LOW = entry({ date: "2026/01/02", time: "03:30" });
 const NEXT_YEAR_HIGH = entry({
 	date: "2027/06/15",
-	day: "Tue",
 	time: "12:00",
 	heightFt: 3.9,
-	heightCm: 119,
 	type: "H",
 });
 

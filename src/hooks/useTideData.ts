@@ -42,9 +42,15 @@ export function useTideData({ selectedYear }: UseTideDataOptions) {
 		[currentQuery.data, selectedQuery.data],
 	);
 
+	const isSelectedYearLazy = selectedYear !== currentYear;
+
 	return {
 		entries: hydrated ? entries : [],
 		isError: currentQuery.isError,
-		isSelectionLoading: selectedYear !== currentYear && selectedQuery.isLoading,
+		// Kept separate from isError: the current year still renders from cache
+		// when only the lazily-fetched year fails, so the calendar reports it
+		// in place rather than replacing the whole page with a notice.
+		isSelectionError: isSelectedYearLazy && selectedQuery.isError,
+		isSelectionLoading: isSelectedYearLazy && selectedQuery.isLoading,
 	};
 }
